@@ -36,8 +36,8 @@
   // Same farm math as lib/model.ts farmQuote, for the detail sensitivity grid.
   function farmNetPerHour(tvl, implied24, ticket, dropShare) {
     var pool = dropShare * implied24;
-    var share = Math.min(0.001, ticket / (0.15 * tvl + ticket));
-    var net = pool * share - (42 + 0.045 * ticket * 12 / 52 + 60);
+    var share = Math.min(0.001, ticket / (0.25 * tvl + ticket));
+    var net = pool * share - (42 + 0.045 * ticket * 12 / 52);
     return net / 3;
   }
 
@@ -54,7 +54,7 @@
       [D.watchlist_size + ' / ' + D.watchlist_size, 'watchlist covered'],
       [money(D.total_implied_24mo), 'total implied value, 24mo'],
       [E.farm_now_5k, 'FARM verdicts at $5k ticket'],
-      [pct(median), 'median 24-month token odds'],
+      [pct(median), 'median token share, 24mo peers'],
     ];
     return '<div class="kpis">' + cards.map(function (c) {
       return '<div class="kpi"><div class="v">' + c[0] + '</div><div class="k">' + c[1] + '</div></div>';
@@ -64,10 +64,10 @@
   function strip() {
     var a = E.accounting;
     return '<div class="strip">All <b>' + a.total + '</b> snapshot protocols accounted for: <b>' + a.board +
-      '</b> ranked here + <b>' + a.pre_token_excluded + '</b> pre-token set aside (bridges, wrappers, receipt-token staking, versioned pools) + <b>' +
+      '</b> ranked here + <b>' + a.pre_token_excluded + '</b> pre-token set aside (bridges, wrappers, receipt-token staking, chains, indexes, versioned pools) + <b>' +
       a.live_non_cex + '</b> already live with a token + <b>' + a.cex + '</b> exchanges. ' +
       'Reconcile slug by slug in the <a href="../ledger.csv" download="ledger.csv">full ledger (CSV)</a>. ' +
-      'Board checksum <b>' + E.board_checksum + '</b>, ranks monotone, odds monotone across horizons on every row.</div>';
+      'Board checksum <b>' + E.board_checksum + '</b>, ranks monotone, token share monotone across age horizons on every row.</div>';
   }
 
   function evidence() {
@@ -83,13 +83,13 @@
       return '<tr><td>' + h[1] + '</td><td>' + o.peers + '</td><td>' + pct(o.base_rate) + '</td><td>' +
         o.brier + '</td><td>' + o.auc + '</td></tr>';
     }).join('');
-    var odds = '<div class="box"><h3>Token odds by horizon — held-out (5-fold)</h3><table>' +
+    var odds = '<div class="box"><h3>Token prevalence by age horizon — held-out (5-fold)</h3><table>' +
       '<tr><th>Horizon</th><th>Peers</th><th>Base rate</th><th>Brier</th><th>AUC</th></tr>' + rows +
-      '</table><div class="range">Placebo (shuffled labels) AUC ' + E.placebo_auc_24mo + ' — no signal where none exists.</div></div>';
+      '</table><div class="range">Label: carries a token today, among peers at least that old; features are today\'s record, so AUC partly reflects life after launch. Placebo AUC ' + E.placebo_auc_24mo + '.</div></div>';
     var cal = E.calibration_24mo.filter(function (b) { return b.n > 0; }).map(function (b) {
       return '<tr><td>' + b.bin + '</td><td>' + pct(b.predicted) + '</td><td>' + pct(b.observed) + '</td><td>' + b.n + '</td></tr>';
     }).join('');
-    var calib = '<div class="box"><h3>24-month odds calibration</h3><table>' +
+    var calib = '<div class="box"><h3>24-month calibration — held-out predictions</h3><table>' +
       '<tr><th>Predicted bin</th><th>Predicted</th><th>Observed</th><th>n</th></tr>' + cal + '</table></div>';
     return '<div class="ev">' + curve + odds + calib + '</div>';
   }
@@ -123,7 +123,7 @@
       '<span class="count">' + rows.length + ' rows shown · click a row for its detail</span></div>' +
       '<div class="tbl"><table class="board"><thead><tr>' +
       '<th class="l"># · 90% range</th><th class="l">Protocol</th><th>TVL</th><th>7d</th><th>Age</th>' +
-      '<th>Odds 12mo / 24mo / ever</th><th>If it launches</th><th>Implied 24mo · P25–P75</th>' +
+      '<th>Token share 12mo / 24mo / ever</th><th>If it launches</th><th>Implied 24mo · P25–P75</th>' +
       '<th>Verdict $5k</th><th>Net/hr $1k</th><th>Net/hr $5k</th><th>Net/hr $25k</th>' +
       '</tr></thead><tbody>' + body + '</tbody></table></div>';
   }
@@ -143,16 +143,17 @@
       '<div class="detail"><h2>#' + r.rank + ' ' + esc(r.name) + (r.watchlist ? '<span class="tag">WATCHLIST</span>' : '') + '</h2>' +
       '<div class="psub">' + esc(r.category || '') + ' · ' + esc(r.chains.join(', ')) + ' · TVL ' + money(r.tvl_usd) +
       ' · age ' + age(r.age_days) + ' · rank 90% range ' + r.rank_p5 + '–' + r.rank_p95 + ' (200 bootstrap refits)</div>' +
-      '<div class="dgrid"><div><h3>Odds reconciliation — one protocol, three horizons</h3>' +
-      '<table><tr><th>Horizon</th><th></th><th>Odds</th><th>Implied value</th></tr>' + oddsRows + '</table>' +
+      '<div class="dgrid"><div><h3>Prevalence reconciliation — one protocol, three age horizons</h3>' +
+      '<table><tr><th>Peer age horizon</th><th></th><th>Token share</th><th>Implied value</th></tr>' + oddsRows + '</table>' +
       '<p class="range">Launch value if it tokenizes: <b>' + money(r.launch_value_usd) + '</b> (size curve at this TVL). ' +
       'Headline implied (24mo) <b>' + money(r.implied_value_usd) + '</b>, bootstrap P25–P75 ' +
-      money(r.implied_p25_usd) + '–' + money(r.implied_p75_usd) + '. The three horizons are fitted separately, ' +
-      'then reconciled monotone — where they spread wide, the horizon choice is the disagreement, stated not hidden.</p></div>' +
+      money(r.implied_p25_usd) + '–' + money(r.implied_p75_usd) + ' (parameter uncertainty only, not model error). ' +
+      'Each share is the modeled prevalence of a token today among peers at least that old with this record — ' +
+      'not a launch forecast. The three fits are reconciled monotone, so the 24-month headline is their middle value.</p></div>' +
       '<div><h3>Farm sensitivity — net $/hour by ticket and drop share</h3>' +
       '<table><tr><th></th><th>Drop 3%</th><th>Drop 6%</th><th>Drop 10%</th></tr>' + sens + '</table>' +
       '<p class="range">Pool = drop share of 24-month implied value; share pro-rata against farming capital ' +
-      'at 15% of TVL, capped at 0.1% of the pool; costs $42 gas + 4.5% T-bill carry over 12 weeks + 3 hours at $20. ' +
+      'at 25% of TVL, capped at 0.1% of the pool; cash costs $42 gas + 4.5% T-bill carry over 12 weeks, net per hour over 3 hours of work. ' +
       'Verdict at $5k / 6%: <span class="pill ' + r.farm.ticket_5000.verdict + '">' + r.farm.ticket_5000.verdict + '</span></p></div></div>' +
       '<h3 style="margin-top:16px">Farm plan</h3><ol class="steps">' +
       r.farm_steps.map(function (s) { return '<li>' + esc(s) + '</li>'; }).join('') + '</ol></div>';
@@ -160,10 +161,11 @@
 
   function footer() {
     return '<p class="foot">Method, stated so it can be checked: launch value is a Huber size curve on the ' +
-      E.curve.peers + ' tokened peers; odds are logistic fits (log TVL, 7-day growth, log age, chain count) on dated peers ' +
-      'old enough to have lived each horizon, validated 5-fold held-out and reconciled monotone per row; implied value is ' +
-      'launch value × odds, ranked on the 24-month horizon; rank and implied ranges are 200 seeded bootstrap refits. ' +
-      'Odds are estimates from one snapshot (' + esc(D.as_of) + '), never a promise. The dashboard is static and reads no network.</p>';
+      E.curve.peers + ' tokened peers (walk-forward: trained on the oldest 70% by listing date, tested on the rest; flat = median mcap/TVL). ' +
+      'Token share is a logistic fit (log TVL, 7-day growth, log age, chain count) per age horizon on dated peers at least that old, ' +
+      'label = carries a token today, validated 5-fold held-out and reconciled monotone per row; implied value is launch value × share, ' +
+      'ranked on the 24-month horizon; rank and implied ranges are 200 seeded bootstrap refits (parameter uncertainty only). ' +
+      'Estimates from one snapshot (' + esc(D.as_of) + '), never a promise. The dashboard is static and reads no network.</p>';
   }
 
   function render() {
@@ -172,10 +174,11 @@
       var r = D.rows.filter(function (x) { return x.slug === state.slug; })[0] || D.rows[0];
       html += detail(r) + footer();
     } else {
-      html += '<h1>' + D.board_size + ' pre-token protocols, odds reconciled at three horizons</h1>' +
-        '<p class="lede">Every row shows token odds at <b>12 months / 24 months / ever</b> side by side — the horizon ' +
-        'is where radars disagree, so it is printed, not picked silently. <b>Implied value = launch value × odds</b>, ' +
-        'ranked on 24 months. Farm verdicts net gas, T-bill carry and time at three tickets in one table.</p>' +
+      html += '<h1>' + D.board_size + ' pre-token protocols, token prevalence at three age horizons</h1>' +
+        '<p class="lede">Every row shows the modeled share of peers <b>at least 12 months / 24 months / any age</b> that ' +
+        'carry a token today, given this record — an age-conditioned prevalence, not a launch forecast. The horizon is where ' +
+        'radars disagree, so all three are printed. <b>Implied value = launch value × token share</b>, ranked on 24 months. ' +
+        'Farm verdicts net gas and T-bill carry per hour of work at three tickets in one table.</p>' +
         kpis() + strip() + evidence() + boardTable() + footer();
     }
     main.innerHTML = html;

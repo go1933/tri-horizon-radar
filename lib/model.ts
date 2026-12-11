@@ -1,10 +1,14 @@
 // Tri-horizon token radar: one sealed snapshot in, one ranked board out.
 //
-// The question this radar answers differently: not "what is the token odds?" but "odds over which
-// horizon, and do the horizons agree?" Every ranked row carries three odds side by side — token
-// within 12 months, within 24 months, ever — each fitted on the peers old enough to have lived that
-// horizon, each validated held-out, and reconciled monotone per row. Implied value is stated per
-// horizon; the headline rank uses the 24-month figure, the middle of the three.
+// The question this radar answers differently: not "what is the token odds?" but "odds at which
+// age horizon, and do the horizons agree?" Every ranked row carries three figures side by side.
+// Each is an age-conditioned prevalence, stated plainly: among dated peers at least that old
+// (12 months, 24 months, any age), the modeled share that carries a token today, given today's
+// record (log TVL, 7-day growth, log age, chain count). That is not a forecast of a launch inside
+// the next 12 or 24 months, and the features are today's, so for tokened peers they partly
+// reflect life after launch. Each horizon is fitted separately, validated held-out, and the three
+// are reconciled monotone per row, which makes the 24-month headline the middle of the three fits.
+// Implied value is stated per horizon; the headline rank uses the 24-month figure.
 //
 //   launch value   = exp(a + b * ln TVL)        Huber fit on the 128 tokened peers with a market cap
 //   odds(H)        = logistic(features)          fitted on dated peers aged at least H
@@ -230,8 +234,8 @@ function auc(peers: OddsPeer[], score: (p: OddsPeer) => number): number {
   return wins / (pos.length * neg.length);
 }
 
-/** Deterministic 5-fold split by slug hash: held-out Brier and AUC for one horizon. */
-function oddsValidation(peers: OddsPeer[]): { brier: number; auc: number; baseRate: number } {
+/** Deterministic 5-fold split by slug hash: held-out Brier, AUC and per-peer predictions. */
+function oddsValidation(peers: OddsPeer[]): { brier: number; auc: number; baseRate: number; mu: Map<string, number> } {
   const foldOf = (slug: string): number => {
     let h = 0;
     for (const ch of slug) h = (Math.imul(h, 31) + ch.charCodeAt(0)) >>> 0;
@@ -251,6 +255,7 @@ function oddsValidation(peers: OddsPeer[]): { brier: number; auc: number; baseRa
     brier: round4(brier),
     auc: round4(auc(peers, (p) => muOf.get(p.slug) ?? 0.5)),
     baseRate: round4(peers.reduce((s, p) => s + p.y, 0) / peers.length),
+    mu: muOf,
   };
 }
 
@@ -260,15 +265,16 @@ export interface FarmQuote { net_usd: number; net_per_hour: number; verdict: 'FA
 
 /**
  * Farm economics at one ticket, assumptions stated: airdrop pool 6% of the 24-month implied value;
- * your share is pro-rata against farming capital assumed at 15% of TVL, capped at 0.1% of the pool;
- * costs are $42 gas (14 transactions at $3), T-bill carry 4.5%/yr over 12 weeks, and 3 hours of
- * work at $20. FARM clears $20/hour net, THIN is net-positive below that, SKIP loses money.
+ * your share is pro-rata against farming capital assumed at 25% of TVL, capped at 0.1% of the pool;
+ * cash costs are $42 gas (14 transactions at $3) plus T-bill carry 4.5%/yr over 12 weeks. Time is
+ * counted once: net per hour divides by 3 hours of work, and FARM clears $20/hour on that basis,
+ * THIN is net-positive below it, SKIP loses money.
  */
 export function farmQuote(tvl: number, implied24: number, ticket: number, dropShare = 0.06): FarmQuote {
   const pool = dropShare * implied24;
-  const share = Math.min(0.001, ticket / (0.15 * tvl + ticket));
+  const share = Math.min(0.001, ticket / (0.25 * tvl + ticket));
   const gross = pool * share;
-  const costs = 42 + 0.045 * ticket * (12 / 52) + 60;
+  const costs = 42 + 0.045 * ticket * (12 / 52);
   const net = gross - costs;
   const perHour = net / 3;
   return {
@@ -295,12 +301,12 @@ function farmSteps(p: SnapshotProtocol, age: number | null): string[] {
           : c.includes('rwa')
             ? `Mint ${p.name}'s yield asset on ${chain} and hold it`
             : `Deposit USDC into ${p.name} on ${chain} and keep the position open`;
-  const hold = age === null ? 84 : age < 180 ? 84 : age < 365 ? 63 : 42;
+  const hold = 84; // 12 weeks for every row: the horizon the farm math prices
   const steps = [
     `Use a fresh wallet holding only farm funds; keep its seed phrase offline. Cost: under $3 of gas. Time: 5 minutes.`,
     `${action}. Size it from the ticket table ($1k / $5k / $25k): the verdict already nets gas, carry and time. Cost: the ticket plus about $4 of gas. Time: 15 minutes.`,
     `Make one qualifying action each week (deposit, borrow, swap or vote) so activity spans snapshots. Cost: about $2 of gas a week. Time: 10 minutes a week.`,
-    `Hold at least ${hold} days (12 weeks): the farm math assumes that horizon for carry and the drop window. Cost: capital stays in the position. Time: ${hold} days.`,
+    `Hold at least 12 weeks (84 days): the farm math prices carry and the drop window on that horizon. Cost: capital stays in the position. Time: 84 days.`,
     `Claim only from links ${p.name} itself publishes; never pay to claim an airdrop. Cost: no fee to check. Time: 10 minutes.`,
     `Log wallet, dates, tickets and transactions so the position can be repeated or unwound. Cost: nothing but the log. Time: 5 minutes.`,
   ];
@@ -496,7 +502,9 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
     return [h, { peers: oddsSets[h].length, base_rate: v.baseRate, brier: v.brier, auc: v.auc }];
   })) as Evidence['odds'];
 
-  const calibPeers = oddsSets['24mo'].map((p) => ({ p, mu: predictOdds(betas['24mo'], p.x) }));
+  // Calibration from held-out predictions only: each peer's mu comes from the fold that excluded it.
+  const heldOutMu = oddsValidation(oddsSets['24mo']).mu;
+  const calibPeers = oddsSets['24mo'].map((p) => ({ p, mu: heldOutMu.get(p.slug) ?? 0.5 }));
   const calibration = [0, 0.2, 0.4, 0.6, 0.8].map((lo) => {
     const inBin = calibPeers.filter((r) => r.mu >= lo && r.mu < lo + 0.2);
     return {
