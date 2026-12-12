@@ -1,37 +1,37 @@
 :root{--ink:#1c1a2e;--mut:#5c5878;--line:#e3e0ee;--bg:#f8f7f4;--card:#fff;--acc:#3730a3;--acc2:#6d64d8;--grn:#0a7a4b;--amb:#9a6a00;--gry:#6b6880;--red:#b3372f}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 -apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
-main{max-width:1420px;margin:0 auto;padding:18px 22px 40px}
+main{max-width:1420px;margin:0 auto;padding:12px 22px 32px}
 a{color:var(--acc)}
 .top{display:flex;justify-content:space-between;align-items:baseline;border-bottom:2px solid var(--ink);padding-bottom:8px}
 .brand{font-weight:800;letter-spacing:.04em}
 .brand i{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--acc);margin-right:8px}
 .meta{color:var(--mut);font-size:12.5px}
-h1{font-size:30px;line-height:1.15;margin:18px 0 8px;max-width:940px}
-.lede{color:var(--mut);max-width:1020px;margin:0 0 6px}
+h1{font-size:24px;line-height:1.15;margin:10px 0 4px;max-width:940px}
+.lede{color:var(--mut);max-width:1020px;margin:0;font-size:13px}
 .lede b{color:var(--ink)}
-.kpis{display:grid;grid-template-columns:repeat(5,1fr);gap:12px;margin:16px 0}
-.kpi{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
-.kpi .v{font-size:26px;font-weight:800}
+.kpis{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin:10px 0}
+.kpi{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 12px}
+.kpi .v{font-size:22px;font-weight:800}
 .kpi .k{color:var(--mut);font-size:12px;text-transform:uppercase;letter-spacing:.06em}
-.strip{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 14px;font-size:13px;margin-bottom:12px}
-.ev{display:grid;grid-template-columns:1fr 1.4fr 1fr;gap:12px;margin-bottom:14px}
-.ev .box{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
-.ev h3{margin:0 0 8px;font-size:12px;text-transform:uppercase;letter-spacing:.07em;color:var(--mut)}
+.strip{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:7px 12px;font-size:12.5px;margin-bottom:8px}
+.ev{display:grid;grid-template-columns:1fr 1.4fr 1fr;gap:8px;margin-bottom:8px}
+.ev .box{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 12px}
+.ev h3{margin:0 0 5px;font-size:12px;text-transform:uppercase;letter-spacing:.07em;color:var(--mut)}
 .ev table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}
-.ev td,.ev th{padding:3px 4px;text-align:right}
+.ev td,.ev th{padding:2px 4px;text-align:right}
 .ev td:first-child,.ev th:first-child{text-align:left}
 .ev th{color:var(--mut);font-weight:600;border-bottom:1px solid var(--line)}
-.controls{display:flex;gap:10px;align-items:center;margin:10px 0;flex-wrap:wrap}
+.controls{display:flex;gap:10px;align-items:center;margin:6px 0;flex-wrap:wrap}
 .controls input{padding:8px 10px;border:1px solid var(--line);border-radius:8px;font-size:14px;width:260px;background:#fff}
 .btn{border:1px solid var(--line);background:#fff;border-radius:999px;padding:6px 14px;cursor:pointer;font-size:13px}
 .btn.on{background:var(--ink);color:#fff;border-color:var(--ink)}
 .count{color:var(--mut);margin-left:auto;font-size:13px}
 .tbl{background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden}
 table.board{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
-.board th{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--mut);text-align:right;padding:10px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+.board th{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--mut);text-align:right;padding:7px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
 .board th.l,.board td.l{text-align:left}
-.board td{padding:8px;border-bottom:1px solid #efedf6;text-align:right;white-space:nowrap;vertical-align:top}
+.board td{padding:6px 8px;border-bottom:1px solid #efedf6;text-align:right;white-space:nowrap;vertical-align:top}
 .board tr.row{cursor:pointer}
 .board tr.row:hover{background:#f3f1fd}
 .pname{font-weight:700}
