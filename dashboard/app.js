@@ -162,7 +162,7 @@
   function footer() {
     return '<p class="foot">Method, stated so it can be checked: launch value is a Huber size curve on the ' +
       E.curve.peers + ' tokened peers (walk-forward: trained on the oldest 70% by listing date, tested on the rest; flat = median mcap/TVL). ' +
-      'Token share is a logistic fit (log TVL, 7-day growth, log age, chain count) per age horizon on dated peers at least that old, ' +
+      'Token share is a ridge logistic fit (log TVL, 7-day growth, age, chain count, smoothed category and chain token-share encodings, leave-one-out) per age horizon on dated peers at least that old, ' +
       'label = carries a token today, validated 5-fold held-out and reconciled monotone per row; implied value is launch value × share, ' +
       'ranked on the 24-month horizon; rank and implied ranges are 200 seeded bootstrap refits (parameter uncertainty only). ' +
       'Estimates from one snapshot (' + esc(D.as_of) + '), never a promise. The dashboard is static and reads no network.</p>';

@@ -11,7 +11,9 @@
 // Implied value is stated per horizon; the headline rank uses the 24-month figure.
 //
 //   launch value   = exp(a + b * ln TVL)        Huber fit on the 128 tokened peers with a market cap
-//   odds(H)        = logistic(features)          fitted on dated peers aged at least H
+//   odds(H)        = ridge logistic(features)    fitted on dated peers aged at least H; features add
+//                    smoothed category and chain token-share encodings (leave-one-out, so a peer
+//                    never encodes its own label) to size, growth and age
 //   implied(H)     = launch value x odds(H)      headline H = 24 months
 //   farm(ticket)   = 6% pool, pro-rata share     tickets $1k / $5k / $25k in one table
 //
@@ -44,7 +46,7 @@ export interface Snapshot {
   watchlist: string[];
 }
 
-export const MODEL_VERSION = 'tri-horizon-1';
+export const MODEL_VERSION = 'tri-horizon-2';
 
 /** Categories set aside, not ranked: bridges and wrappers whose token decision belongs to another
  * asset or chain, receipt-token staking products whose tradable claim already exists, chains,
@@ -151,19 +153,7 @@ function medianMiss(peers: CurvePeer[], predict: (p: CurvePeer) => number): numb
 type Horizon = '12mo' | '24mo' | 'ever';
 const HORIZON_DAYS: Record<Horizon, number> = { '12mo': 365, '24mo': 730, ever: 0 };
 
-interface OddsPeer { slug: string; x: number[]; y: number }
-
-/** Features: intercept, log size, clamped 7-day growth, log age, chain count. */
-function features(p: SnapshotProtocol, asOf: string): number[] {
-  const age = ageDays(asOf, p.listed_at) ?? 365;
-  return [
-    1,
-    Math.log(Math.max(p.tvl_usd, 1) / 1e8),
-    clamp(p.change_7d ?? 0, -60, 120) / 60,
-    Math.log(1 + age / 365),
-    p.chains.length,
-  ];
-}
+interface OddsPeer { slug: string; p: SnapshotProtocol; y: number }
 
 /** Dated peers old enough to have lived the horizon; label = carries a token today. */
 function oddsPeers(snapshot: Snapshot, horizon: Horizon): OddsPeer[] {
@@ -173,14 +163,88 @@ function oddsPeers(snapshot: Snapshot, horizon: Horizon): OddsPeer[] {
       const age = ageDays(snapshot.as_of, p.listed_at);
       return age !== null && age >= minAge;
     })
-    .map((p) => ({ slug: p.slug, x: features(p, snapshot.as_of), y: isPreToken(p) ? 0 : 1 }))
+    .map((p) => ({ slug: p.slug, p, y: isPreToken(p) ? 0 : 1 }))
     .sort((a, b) => (a.slug < b.slug ? -1 : 1));
+}
+
+type Encoder = (p: SnapshotProtocol) => number;
+
+/**
+ * Smoothed target encoding: the token share of a group (category, or the average over a
+ * protocol's chains), shrunk toward the peer base rate with m = 20 pseudo-peers. Built from
+ * training peers only; when the scored protocol is itself a training peer its own label is
+ * subtracted (leave-one-out), so no row ever encodes its own outcome.
+ */
+function makeEncoder(train: OddsPeer[], keysOf: (p: SnapshotProtocol) => string[]): Encoder {
+  const m = 20;
+  const totalY = train.reduce((sum, r) => sum + r.y, 0);
+  const agg = new Map<string, { n: number; s: number }>();
+  const own = new Map<string, number>();
+  for (const r of train) {
+    own.set(r.slug, r.y);
+    for (const k of keysOf(r.p)) {
+      const a = agg.get(k) ?? { n: 0, s: 0 };
+      a.n++; a.s += r.y; agg.set(k, a);
+    }
+  }
+  return (p) => {
+    const yOwn = own.get(p.slug);
+    const base = yOwn === undefined
+      ? totalY / train.length
+      : (totalY - yOwn) / Math.max(train.length - 1, 1);
+    const keys = keysOf(p);
+    if (keys.length === 0) return base;
+    let sum = 0;
+    for (const k of keys) {
+      const a = agg.get(k);
+      if (!a) { sum += base; continue; }
+      const n = yOwn === undefined ? a.n : a.n - 1;
+      const s = yOwn === undefined ? a.s : a.s - yOwn;
+      sum += (s + m * base) / (n + m);
+    }
+    return sum / keys.length;
+  };
+}
+
+interface Encoders { cat: Encoder; chain: Encoder }
+
+function makeEncoders(train: OddsPeer[]): Encoders {
+  return {
+    cat: makeEncoder(train, (p) => [p.category ?? 'none']),
+    chain: makeEncoder(train, (p) => (p.chains.length ? p.chains : ['none'])),
+  };
+}
+
+/**
+ * Features: intercept, log size and its square, clamped 7-day growth and its missing flag,
+ * log age, capped chain count and multi-chain flag, category and chain token-share encodings,
+ * size-by-category interaction, capped age in years and the over-two-years flag.
+ */
+function features(p: SnapshotProtocol, asOf: string, enc: Encoders): number[] {
+  const age = ageDays(asOf, p.listed_at) ?? 365;
+  const lt = Math.log(Math.max(p.tvl_usd, 1) / 1e8);
+  const cat = enc.cat(p);
+  return [
+    1,
+    lt,
+    lt * lt * 0.1,
+    clamp(p.change_7d ?? 0, -60, 120) / 60,
+    p.change_7d === null ? 1 : 0,
+    Math.log(1 + age / 365),
+    Math.min(p.chains.length, 8),
+    p.chains.length > 1 ? 1 : 0,
+    (cat - 0.5) * 2,
+    (enc.chain(p) - 0.5) * 2,
+    lt * (cat - 0.5),
+    Math.min(age / 365, 4),
+    age > 730 ? 1 : 0,
+  ];
 }
 
 const sigmoid = (z: number): number => 1 / (1 + Math.exp(-clamp(z, -30, 30)));
 
-/** Logistic regression by Newton steps with a small L2 (1e-3, intercept unpenalized), 50 fixed steps. */
-function fitLogistic(peers: OddsPeer[]): number[] {
+/** Ridge logistic regression by Newton steps (L2 lambda = 1, intercept unpenalized), 50 fixed steps. */
+function fitLogistic(peers: { x: number[]; y: number }[]): number[] {
   const d = peers[0]!.x.length;
   const beta = new Array(d).fill(0);
   for (let iter = 0; iter < 50; iter++) {
@@ -194,8 +258,8 @@ function fitLogistic(peers: OddsPeer[]): number[] {
         for (let j = 0; j < d; j++) hess[i]![j]! += w * p.x[i]! * p.x[j]!;
       }
     }
-    for (let i = 1; i < d; i++) { grad[i] -= 1e-3 * beta[i]!; hess[i]![i]! += 1e-3; }
-    // Solve hess * step = grad by Gaussian elimination (d = 5).
+    for (let i = 1; i < d; i++) { grad[i] -= beta[i]!; hess[i]![i]! += 1; }
+    // Solve hess * step = grad by Gaussian elimination.
     const a = hess.map((row, i) => [...row, grad[i]!]);
     for (let col = 0; col < d; col++) {
       let piv = col;
@@ -235,7 +299,7 @@ function auc(peers: OddsPeer[], score: (p: OddsPeer) => number): number {
 }
 
 /** Deterministic 5-fold split by slug hash: held-out Brier, AUC and per-peer predictions. */
-function oddsValidation(peers: OddsPeer[]): { brier: number; auc: number; baseRate: number; mu: Map<string, number> } {
+function oddsValidation(peers: OddsPeer[], asOf: string): { brier: number; auc: number; baseRate: number; mu: Map<string, number> } {
   const foldOf = (slug: string): number => {
     let h = 0;
     for (const ch of slug) h = (Math.imul(h, 31) + ch.charCodeAt(0)) >>> 0;
@@ -246,8 +310,9 @@ function oddsValidation(peers: OddsPeer[]): { brier: number; auc: number; baseRa
     const train = peers.filter((p) => foldOf(p.slug) !== f);
     const test = peers.filter((p) => foldOf(p.slug) === f);
     if (train.length === 0 || test.length === 0) continue;
-    const beta = fitLogistic(train);
-    for (const p of test) scored.push({ p, mu: predictOdds(beta, p.x) });
+    const enc = makeEncoders(train);
+    const beta = fitLogistic(train.map((r) => ({ x: features(r.p, asOf, enc), y: r.y })));
+    for (const p of test) scored.push({ p, mu: predictOdds(beta, features(p.p, asOf, enc)) });
   }
   const brier = scored.reduce((s, r) => s + (r.mu - r.p.y) ** 2, 0) / scored.length;
   const muOf = new Map(scored.map((r) => [r.p.slug, r.mu]));
@@ -371,13 +436,12 @@ interface Scored {
 }
 
 /** Score one protocol under one curve and three odds fits; horizons reconciled monotone. */
-function score(p: SnapshotProtocol, asOf: string, curve: { a: number; b: number }, betas: Record<Horizon, number[]>): Scored {
+function score(p: SnapshotProtocol, asOf: string, curve: { a: number; b: number }, betas: Record<Horizon, number[]>, encs: Record<Horizon, Encoders>): Scored {
   const launch = Math.exp(curve.a + curve.b * Math.log(Math.max(p.tvl_usd, 1)));
-  const x = features(p, asOf);
   const raw = {
-    '12mo': predictOdds(betas['12mo'], x),
-    '24mo': predictOdds(betas['24mo'], x),
-    ever: predictOdds(betas.ever, x),
+    '12mo': predictOdds(betas['12mo'], features(p, asOf, encs['12mo'])),
+    '24mo': predictOdds(betas['24mo'], features(p, asOf, encs['24mo'])),
+    ever: predictOdds(betas.ever, features(p, asOf, encs.ever)),
   };
   const sorted = [raw['12mo'], raw['24mo'], raw.ever].sort((m, n) => m - n);
   const odds = { '12mo': sorted[0]!, '24mo': sorted[1]!, ever: sorted[2]! };
@@ -400,9 +464,12 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
   const curve = fitCurve(peers);
   const horizons: Horizon[] = ['12mo', '24mo', 'ever'];
   const oddsSets = Object.fromEntries(horizons.map((h) => [h, oddsPeers(snapshot, h)])) as Record<Horizon, OddsPeer[]>;
-  const betas = Object.fromEntries(horizons.map((h) => [h, fitLogistic(oddsSets[h])])) as Record<Horizon, number[]>;
+  const encs = Object.fromEntries(horizons.map((h) => [h, makeEncoders(oddsSets[h])])) as Record<Horizon, Encoders>;
+  const betas = Object.fromEntries(horizons.map((h) => [
+    h, fitLogistic(oddsSets[h].map((r) => ({ x: features(r.p, snapshot.as_of, encs[h]), y: r.y }))),
+  ])) as Record<Horizon, number[]>;
 
-  const scored = boardProtocols.map((p) => score(p, snapshot.as_of, curve, betas));
+  const scored = boardProtocols.map((p) => score(p, snapshot.as_of, curve, betas, encs));
   scored.sort((a, b) => b.implied24 - a.implied24 || (a.p.slug < b.p.slug ? -1 : 1));
 
   // Bootstrap: 200 resamples. Draw order per rep: curve peers (128 draws), then odds peers for
@@ -413,8 +480,10 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
   const resample = <T,>(arr: T[]): T[] => arr.map(() => arr[Math.floor(rand() * arr.length)]!);
   for (let rep = 0; rep < 200; rep++) {
     const c = fitCurve(resample(peers));
-    const b = Object.fromEntries(horizons.map((h) => [h, fitLogistic(resample(oddsSets[h]))])) as Record<Horizon, number[]>;
-    const again = boardProtocols.map((p) => score(p, snapshot.as_of, c, b));
+    const b = Object.fromEntries(horizons.map((h) => [
+      h, fitLogistic(resample(oddsSets[h]).map((r) => ({ x: features(r.p, snapshot.as_of, encs[h]), y: r.y }))),
+    ])) as Record<Horizon, number[]>;
+    const again = boardProtocols.map((p) => score(p, snapshot.as_of, c, b, encs));
     again.sort((x, y) => y.implied24 - x.implied24 || (x.p.slug < y.p.slug ? -1 : 1));
     again.forEach((s, i) => {
       bootImplied.get(s.p.slug)!.push(s.implied24);
@@ -498,12 +567,12 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
   const flatMiss = medianMiss(peers, (p) => p.tvl * flatMultiple);
 
   const oddsEvidence = Object.fromEntries(horizons.map((h) => {
-    const v = oddsValidation(oddsSets[h]);
+    const v = oddsValidation(oddsSets[h], snapshot.as_of);
     return [h, { peers: oddsSets[h].length, base_rate: v.baseRate, brier: v.brier, auc: v.auc }];
   })) as Evidence['odds'];
 
   // Calibration from held-out predictions only: each peer's mu comes from the fold that excluded it.
-  const heldOutMu = oddsValidation(oddsSets['24mo']).mu;
+  const heldOutMu = oddsValidation(oddsSets['24mo'], snapshot.as_of).mu;
   const calibPeers = oddsSets['24mo'].map((p) => ({ p, mu: heldOutMu.get(p.slug) ?? 0.5 }));
   const calibration = [0, 0.2, 0.4, 0.6, 0.8].map((lo) => {
     const inBin = calibPeers.filter((r) => r.mu >= lo && r.mu < lo + 0.2);
@@ -522,7 +591,7 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
     const j = Math.floor(placeboRand() * (i + 1));
     [shuffled[i]!.y, shuffled[j]!.y] = [shuffled[j]!.y, shuffled[i]!.y];
   }
-  const placeboAuc = oddsValidation(shuffled).auc;
+  const placeboAuc = oddsValidation(shuffled, snapshot.as_of).auc;
 
   const evidence: Evidence = {
     curve: {

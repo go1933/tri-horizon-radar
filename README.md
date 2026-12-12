@@ -12,24 +12,26 @@ an age-conditioned prevalence, not a forecast of a launch inside the next 12 or 
 Implied value is stated per horizon and ranked on the 24-month figure. Farm verdicts net gas and
 T-bill carry per hour of work at three tickets ($1k / $5k / $25k) in one table.
 
-## Model (tri-horizon-1)
+## Model (tri-horizon-2)
 
 - **Launch value** — Huber size curve `ln(mcap) = 6.4783 + 0.5509 · ln(TVL)` on the 128 tokened
   peers with a market cap. Median miss ×3.54 leave-one-out, ×3.11 walk-forward, vs ×4.74 for a
   flat multiple.
-- **Token prevalence** — logistic fits (log TVL, clamped 7-day growth, log age, chain count) on
-  dated peers at least that old, label = carries a token today: 485 peers (12mo, AUC 0.688,
-  Brier 0.221), 302 (24mo, AUC 0.633, Brier 0.211), 645 (ever, AUC 0.692, Brier 0.224), all
-  5-fold held-out. Features are today's record, so for tokened peers they partly reflect life
-  after launch; the AUCs say so. Placebo AUC 0.521 on shuffled labels. The 24-month calibration
+- **Token prevalence** — ridge logistic fits (log TVL and its square, clamped 7-day growth, age,
+  chain count, plus smoothed category and chain token-share encodings) on dated peers at least
+  that old, label = carries a token today: 485 peers (12mo, AUC 0.737, Brier 0.205), 302 (24mo,
+  AUC 0.686, Brier 0.198), 645 (ever, AUC 0.753, Brier 0.201), all 5-fold held-out with the
+  encodings rebuilt inside each fold and leave-one-out at scoring time, so no peer encodes its
+  own label. Features are today's record, so for tokened peers they partly reflect life after
+  launch; the AUCs say so. Placebo AUC 0.496 on shuffled labels. The 24-month calibration
   printed on the dashboard is computed from held-out predictions only. The three fits are
   reconciled monotone per row, so the 24-month headline is their middle value.
 - **Implied value** — launch value × odds, ranked on 24 months. 187 rows ranked (40/40 watchlist),
-  total 24-month implied $768.8M. Rank and implied ranges are 200 seeded bootstrap refits
+  total 24-month implied $817.9M. Rank and implied ranges are 200 seeded bootstrap refits
   (mulberry32, seed 20261211, draw order stated in `lib/model.ts`).
 - **Farm** — pool 6% of 24-month implied value; share pro-rata against farming capital at 25% of
   TVL, capped at 0.1% of the pool; cash costs $42 gas + 4.5% T-bill carry over 12 weeks, time
-  counted once as net per hour over 3 hours of work. FARM clears $20/hour. 28 FARM verdicts at
+  counted once as net per hour over 3 hours of work. FARM clears $20/hour. 30 FARM verdicts at
   the $5k ticket; the top of the board is SKIP.
 - **Accounting** — all 758 snapshot protocols reconciled: 187 ranked + 113 pre-token set aside
   (bridges, wrappers, receipt-token staking, chains, indexes, versioned pools) + 402 already
